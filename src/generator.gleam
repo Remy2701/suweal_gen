@@ -781,6 +781,50 @@ fn extract_parameters(
         }
         _ -> Error(Nil)
       }
+    // Containment checks `lhs CONTAINS $value`, `lhs CONTAINS ALL $values`
+    // and `lhs CONTAINS NONE $values`.
+    node.BinaryOperator(
+      lhs:,
+      operator: node.Contains,
+      rhs: node.Parameter(name),
+    )
+    | node.BinaryOperator(
+        lhs:,
+        operator: node.ContainsAll,
+        rhs: node.Parameter(name),
+      )
+    | node.BinaryOperator(
+        lhs:,
+        operator: node.ContainsNone,
+        rhs: node.Parameter(name),
+      ) -> {
+      let is_single = case node {
+        node.BinaryOperator(operator: node.Contains, ..) -> True
+        _ -> False
+      }
+      let type_ =
+        pick_field(table_info.fields, lhs)
+        |> result.map(fn(f) {
+          case f.type_, is_single {
+            surreal_type.Array(inner), True
+            | surreal_type.Option(surreal_type.Array(inner)), True
+            -> inner
+            surreal_type.Option(inner), False -> inner
+            other, False -> other
+            other, True -> other
+          }
+        })
+        |> result.unwrap(surreal_type.Object)
+      Ok([
+        ParameterProperty(
+          name: name,
+          type_: type_,
+          linked_enum: option.None,
+          dependencies: [],
+          nested: option.None,
+        ),
+      ])
+    }
     // And | Or logical operators for combining conditions.
     node.BinaryOperator(lhs:, operator: node.And, rhs:)
     | node.BinaryOperator(lhs:, operator: node.Or, rhs:) ->
