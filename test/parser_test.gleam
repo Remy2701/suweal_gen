@@ -857,3 +857,32 @@ pub fn parse_define_access_swapped_test() {
       ),
     ]
 }
+
+pub fn parse_contains_operators_test() {
+  let parse_assert = fn(str) {
+    let assert Ok(tokens) = lexer.tokenize("./src/db/test", str)
+      as "Failed to tokenize input"
+    let assert Ok(ast) = parser.parse(tokens) as "Failed to parse input"
+    ast
+  }
+  let define = fn(op: String) {
+    "DEFINE FIELD a ON table TYPE array<string> ASSERT $value "
+    <> op
+    <> " 'x' PERMISSIONS FULL;"
+  }
+  let operator_of = fn(ast) {
+    let assert [
+      node.DefineField(
+        assert_: option.Some(node.BinaryOperator(operator:, ..)),
+        ..,
+      ),
+    ] = ast
+    operator
+  }
+
+  assert operator_of(parse_assert(define("CONTAINS"))) == node.Contains
+  assert operator_of(parse_assert(define("CONTAINS ALL"))) == node.ContainsAll
+  assert operator_of(parse_assert(define("CONTAINSALL"))) == node.ContainsAll
+  assert operator_of(parse_assert(define("CONTAINS NONE"))) == node.ContainsNone
+  assert operator_of(parse_assert(define("CONTAINSNONE"))) == node.ContainsNone
+}

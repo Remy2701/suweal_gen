@@ -410,6 +410,9 @@ fn relation_expression_loop(
     !list.contains(excluded, node.GreaterThanOrEqual)
   let is_greater_allowed = !list.contains(excluded, node.GreaterThan)
   let is_inside_allowed = !list.contains(excluded, node.Inside)
+  let is_contains_allowed = !list.contains(excluded, node.Contains)
+  let is_contains_all_allowed = !list.contains(excluded, node.ContainsAll)
+  let is_contains_none_allowed = !list.contains(excluded, node.ContainsNone)
   let op = case input {
     [positioned.Positioned(lexer.LeftAngleEqual, _, _), ..rest]
       if is_less_or_equal_allowed
@@ -431,6 +434,31 @@ fn relation_expression_loop(
     }
     [positioned.Positioned(lexer.Inside, _, _), ..rest] if is_inside_allowed -> {
       Ok(#(node.Inside, rest))
+    }
+    [
+      positioned.Positioned(lexer.Contains, _, _),
+      positioned.Positioned(lexer.All, _, _),
+      ..rest
+    ]
+      | [positioned.Positioned(lexer.ContainsAll, _, _), ..rest]
+      if is_contains_all_allowed
+    -> {
+      Ok(#(node.ContainsAll, rest))
+    }
+    [
+      positioned.Positioned(lexer.Contains, _, _),
+      positioned.Positioned(lexer.None, _, _),
+      ..rest
+    ]
+      | [positioned.Positioned(lexer.ContainsNone, _, _), ..rest]
+      if is_contains_none_allowed
+    -> {
+      Ok(#(node.ContainsNone, rest))
+    }
+    [positioned.Positioned(lexer.Contains, _, _), ..rest]
+      if is_contains_allowed
+    -> {
+      Ok(#(node.Contains, rest))
     }
     _ -> Error(Nil)
   }

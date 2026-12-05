@@ -1,5 +1,10 @@
 # Changelog
 
+## Version 0.10.0
+
+### New features
+- Added support for `Contains`, `ContainsAll`, and `ContainsNone` operators in SurrealQL.
+
 ## Version 0.9.2
 Released on November 25th 2026
 
