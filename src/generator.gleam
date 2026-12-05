@@ -913,6 +913,41 @@ fn extract_own_comparison_parameter(
   }
 }
 
+/// The arguments of a call to a namespaced function, e.g. `string::lowercase($query)`.
+fn namespaced_function_arguments(
+  node: node.Node,
+) -> Result(List(node.Node), Nil) {
+  case node {
+    node.BinaryOperator(
+      operator: node.NamespaceAccess,
+      rhs: node.FunctionCall(arguments:, ..),
+      ..,
+    ) -> Ok(arguments)
+    node.WrappedNode(inner) -> namespaced_function_arguments(inner)
+    _ -> Error(Nil)
+  }
+}
+
+/// Extracts the parameters of function arguments whose type cannot be inferred from the
+/// function, which means they are only typed when explicitly cast.
+fn extract_function_arguments(
+  arguments: List(node.Node),
+  table_info: extractor.TableInfo,
+  tables: dict.Dict(String, extractor.TableInfo),
+  namespace: String,
+) -> Result(List(ParameterInference), Nil) {
+  arguments
+  |> list.filter_map(extract_parameters(
+    _,
+    Error(Nil),
+    table_info,
+    tables,
+    namespace,
+  ))
+  |> list.flatten()
+  |> Ok
+}
+
 /// Extracts the parameters from a given node based on the expected type and table information.
 fn extract_parameters(
   node: node.Node,
@@ -950,26 +985,42 @@ fn extract_parameters(
     node.BinaryOperator(lhs:, operator: node.Contains as operator, rhs:)
     | node.BinaryOperator(lhs:, operator: node.ContainsAll as operator, rhs:)
     | node.BinaryOperator(lhs:, operator: node.ContainsNone as operator, rhs:) -> {
-      use #(name, cast) <- result.map(operand_parameter(rhs))
-      case cast {
-        option.Some(type_) -> [explicit(simple_parameter(name, type_).property)]
-        option.None -> {
-          let is_single = operator == node.Contains
-          let type_ =
-            pick_field(table_info.fields, lhs)
-            |> result.map(fn(f) {
-              case f.type_, is_single {
-                surreal_type.Array(inner), True
-                | surreal_type.Option(surreal_type.Array(inner)), True
-                -> inner
-                surreal_type.Option(inner), False -> inner
-                other, False -> other
-                other, True -> other
-              }
-            })
-            |> result.unwrap(surreal_type.Object)
-          [simple_parameter(name, type_)]
-        }
+      case operand_parameter(rhs) {
+        // Not a parameter, but it can contain some (e.g. `string::lowercase(<string>$query)`).
+        Error(_) ->
+          [lhs, rhs]
+          |> list.filter_map(extract_parameters(
+            _,
+            Error(Nil),
+            table_info,
+            tables,
+            namespace,
+          ))
+          |> list.flatten()
+          |> Ok
+        Ok(#(name, cast)) ->
+          Ok(case cast {
+            option.Some(type_) -> [
+              explicit(simple_parameter(name, type_).property),
+            ]
+            option.None -> {
+              let is_single = operator == node.Contains
+              let type_ =
+                pick_field(table_info.fields, lhs)
+                |> result.map(fn(f) {
+                  case f.type_, is_single {
+                    surreal_type.Array(inner), True
+                    | surreal_type.Option(surreal_type.Array(inner)), True
+                    -> inner
+                    surreal_type.Option(inner), False -> inner
+                    other, False -> other
+                    other, True -> other
+                  }
+                })
+                |> result.unwrap(surreal_type.Object)
+              [simple_parameter(name, type_)]
+            }
+          })
       }
     }
     // And | Or logical operators for combining conditions, each side is inferred independently
@@ -1011,8 +1062,22 @@ fn extract_parameters(
           |> list.flatten()
           |> Ok
         }
-        _ -> Error(Nil)
+        // Any other namespaced function, e.g. `string::lowercase(<string>$query)`.
+        _ ->
+          case namespaced_function_arguments(node) {
+            Ok(arguments) ->
+              extract_function_arguments(
+                arguments,
+                table_info,
+                tables,
+                namespace,
+              )
+            Error(_) -> Error(Nil)
+          }
       }
+    // Function call `function(<string>$query)`.
+    node.FunctionCall(arguments:, ..) ->
+      extract_function_arguments(arguments, table_info, tables, namespace)
     // Nested query `SELECT ... FROM table WHERE ...`, its conditions refer to its own table
     // rather than the one of the enclosing query.
     node.Select(table:, where:, limit:, ..) ->

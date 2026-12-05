@@ -86,3 +86,11 @@ pub fn select_subquery_unwrapped_test() {
   )
   |> birdie.snap("SelectSubqueryUnwrapped")
 }
+
+pub fn select_cast_in_function_test() {
+  generate(
+    "SELECT * FROM post WHERE string::lowercase(title) CONTAINS string::lowercase(<string>$query) && string::len(<string>$prefix) > 2 && count(<array<int>>$ids) = 1;",
+    "cast_in_function",
+  )
+  |> birdie.snap("SelectCastInFunction")
+}

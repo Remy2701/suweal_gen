@@ -1,0 +1,116 @@
+---
+version: 2.0.3
+title: SelectCastInFunction
+---
+import db/test/select_array_functions_post
+import gleam/option
+import suweal/node
+import suweal/surreal_ql
+import suweal/surreal_type
+
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+//                                Query result                                //
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+
+pub type QueryResult = select_array_functions_post.Post
+
+pub const to_json = select_array_functions_post.to_json
+
+pub const decoder = select_array_functions_post.decoder
+
+pub fn parameters(query query: String, prefix prefix: String, ids ids: List(Int)) -> List(#(String, surreal_ql.SurrealQL)) {
+  [
+    #("query", surreal_ql.String(query)),
+    #("prefix", surreal_ql.String(prefix)),
+    #(
+      "ids",
+      surreal_ql.array(
+        ids,
+        fn(value) {
+          surreal_ql.Int(value)
+        },
+      ),
+    ),
+  ]
+}
+
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+//                                 Raw query                                  //
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+
+pub const query_string = "SELECT * FROM post WHERE string::lowercase(title) CONTAINS string::lowercase(<string>$query) && string::len(<string>$prefix) > 2 && count(<array<int>>$ids) = 1;\n"
+
+pub const query_node = [
+  node.Select(
+    fields: [
+      node.SelectField(field: node.All, alias: option.None, value: False),
+    ],
+    only: False,
+    table: "post",
+    where: option.Some(
+      node.BinaryOperator(
+        lhs: node.BinaryOperator(
+          lhs: node.Identifier("string"),
+          operator: node.NamespaceAccess,
+          rhs: node.FunctionCall(
+            node: node.Identifier("lowercase"),
+            arguments: [node.Identifier("title")],
+          ),
+        ),
+        operator: node.Contains,
+        rhs: node.BinaryOperator(
+          lhs: node.BinaryOperator(
+            lhs: node.Identifier("string"),
+            operator: node.NamespaceAccess,
+            rhs: node.FunctionCall(
+              node: node.Identifier("lowercase"),
+              arguments: [
+                node.Casting(
+                  type_: surreal_type.String,
+                  expression: node.Parameter("query"),
+                ),
+              ],
+            ),
+          ),
+          operator: node.And,
+          rhs: node.BinaryOperator(
+            lhs: node.BinaryOperator(
+              lhs: node.BinaryOperator(
+                lhs: node.Identifier("string"),
+                operator: node.NamespaceAccess,
+                rhs: node.FunctionCall(
+                  node: node.Identifier("len"),
+                  arguments: [
+                    node.Casting(
+                      type_: surreal_type.String,
+                      expression: node.Parameter("prefix"),
+                    ),
+                  ],
+                ),
+              ),
+              operator: node.GreaterThan,
+              rhs: node.Number(2.0),
+            ),
+            operator: node.And,
+            rhs: node.BinaryOperator(
+              lhs: node.FunctionCall(
+                node: node.Identifier("count"),
+                arguments: [
+                  node.Casting(
+                    type_: surreal_type.Array(surreal_type.Int),
+                    expression: node.Parameter("ids"),
+                  ),
+                ],
+              ),
+              operator: node.Equal,
+              rhs: node.Number(1.0),
+            ),
+          ),
+        ),
+      ),
+    ),
+    order: option.None,
+    limit: option.None,
+    group_all: False,
+  ),
+]
