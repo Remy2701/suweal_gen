@@ -1,0 +1,69 @@
+---
+version: 2.0.3
+title: SelectLiteralComparisonsReversed
+---
+import db/test/select_literal_comparisons_post
+import gleam/option
+import suweal/node
+import suweal/surreal_ql
+import suweal/surreal_type
+
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+//                                Query result                                //
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+
+pub type QueryResult = select_literal_comparisons_post.Post
+
+pub const to_json = select_literal_comparisons_post.to_json
+
+pub const decoder = select_literal_comparisons_post.decoder
+
+pub fn parameters(free_only free_only: Bool, count count: Int, price price: Float) -> List(#(String, surreal_ql.SurrealQL)) {
+  [
+    #("free_only", surreal_ql.Bool(free_only)),
+    #("count", surreal_ql.Int(count)),
+    #("price", surreal_ql.Float(price)),
+  ]
+}
+
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+//                                 Raw query                                  //
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+
+pub const query_string = "SELECT * FROM post WHERE false = $free_only && 5 < $count && <float>$price < 5;\n"
+
+pub const query_node = [
+  node.Select(
+    fields: [
+      node.SelectField(field: node.All, alias: option.None, value: False),
+    ],
+    only: False,
+    table: "post",
+    where: option.Some(
+      node.BinaryOperator(
+        lhs: node.BinaryOperator(
+          lhs: node.Value(surreal_ql.Bool(False)),
+          operator: node.Equal,
+          rhs: node.Parameter("free_only"),
+        ),
+        operator: node.And,
+        rhs: node.BinaryOperator(
+          lhs: node.BinaryOperator(
+            lhs: node.Number(5.0),
+            operator: node.LessThan,
+            rhs: node.Parameter("count"),
+          ),
+          operator: node.And,
+          rhs: node.BinaryOperator(
+            lhs: node.Casting(type_: surreal_type.Float, expression: node.Parameter("price")),
+            operator: node.LessThan,
+            rhs: node.Number(5.0),
+          ),
+        ),
+      ),
+    ),
+    order: option.None,
+    limit: option.None,
+    group_all: False,
+  ),
+]

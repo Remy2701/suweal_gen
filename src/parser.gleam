@@ -249,7 +249,11 @@ fn consume_value(
       ..rest
     ] -> consume_function_call(rhs, rest, next)
     [Positioned(lexer.Identifier(value), ..), ..rest] ->
-      next(node.Identifier(value), rest)
+      case string.lowercase(value) {
+        "true" -> next(node.Value(surreal_ql.Bool(True)), rest)
+        "false" -> next(node.Value(surreal_ql.Bool(False)), rest)
+        _ -> next(node.Identifier(value), rest)
+      }
     [Positioned(lexer.LeftCurlyBracket, ..), ..rest] -> {
       use fields, input <- consume_object(rest, [])
       next(node.Object(fields), input)

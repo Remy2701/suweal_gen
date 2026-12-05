@@ -1,0 +1,92 @@
+---
+version: 2.0.3
+title: SelectLiteralComparisons
+---
+import db/test/select_literal_comparisons_post
+import gleam/option
+import suweal/node
+import suweal/surreal_ql
+
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+//                                Query result                                //
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+
+pub type QueryResult = select_literal_comparisons_post.Post
+
+pub const to_json = select_literal_comparisons_post.to_json
+
+pub const decoder = select_literal_comparisons_post.decoder
+
+pub fn parameters(
+  free_only free_only: Bool,
+  name name: String,
+  count count: Int,
+  ratio ratio: Float,
+) -> List(#(String, surreal_ql.SurrealQL)) {
+  [
+    #("free_only", surreal_ql.Bool(free_only)),
+    #("name", surreal_ql.String(name)),
+    #("count", surreal_ql.Int(count)),
+    #("ratio", surreal_ql.Float(ratio)),
+  ]
+}
+
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+//                                 Raw query                                  //
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+
+pub const query_string = "SELECT * FROM post WHERE ($free_only = false || free = true) && $name = 'post' && $count > 5 && $ratio <= 0.5;\n"
+
+pub const query_node = [
+  node.Select(
+    fields: [
+      node.SelectField(field: node.All, alias: option.None, value: False),
+    ],
+    only: False,
+    table: "post",
+    where: option.Some(
+      node.BinaryOperator(
+        lhs: node.WrappedNode(
+          node: node.BinaryOperator(
+            lhs: node.BinaryOperator(
+              lhs: node.Parameter("free_only"),
+              operator: node.Equal,
+              rhs: node.Value(surreal_ql.Bool(False)),
+            ),
+            operator: node.Or,
+            rhs: node.BinaryOperator(
+              lhs: node.Identifier("free"),
+              operator: node.Equal,
+              rhs: node.Value(surreal_ql.Bool(True)),
+            ),
+          ),
+        ),
+        operator: node.And,
+        rhs: node.BinaryOperator(
+          lhs: node.BinaryOperator(
+            lhs: node.Parameter("name"),
+            operator: node.Equal,
+            rhs: node.Value(surreal_ql.String("post")),
+          ),
+          operator: node.And,
+          rhs: node.BinaryOperator(
+            lhs: node.BinaryOperator(
+              lhs: node.Parameter("count"),
+              operator: node.GreaterThan,
+              rhs: node.Number(5.0),
+            ),
+            operator: node.And,
+            rhs: node.BinaryOperator(
+              lhs: node.Parameter("ratio"),
+              operator: node.LessThanOrEqual,
+              rhs: node.Number(0.5),
+            ),
+          ),
+        ),
+      ),
+    ),
+    order: option.None,
+    limit: option.None,
+    group_all: False,
+  ),
+]

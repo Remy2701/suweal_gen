@@ -927,3 +927,30 @@ pub fn parse_nested_casting_test() {
       ),
     )
 }
+
+pub fn parse_boolean_literals_test() {
+  let assert Ok(tokens) =
+    lexer.tokenize(
+      "./src/db/test",
+      "SELECT * FROM post WHERE $a = false AND $b = TRUE;",
+    )
+    as "Failed to tokenize input"
+  let assert Ok([node.Select(where: option.Some(where), ..)]) =
+    parser.parse(tokens)
+    as "Failed to parse input"
+
+  assert where
+    == node.BinaryOperator(
+      lhs: node.BinaryOperator(
+        lhs: node.Parameter("a"),
+        operator: node.Equal,
+        rhs: node.Value(surreal_ql.Bool(False)),
+      ),
+      operator: node.And,
+      rhs: node.BinaryOperator(
+        lhs: node.Parameter("b"),
+        operator: node.Equal,
+        rhs: node.Value(surreal_ql.Bool(True)),
+      ),
+    )
+}

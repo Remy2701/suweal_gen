@@ -5,6 +5,7 @@
 ### New features
 - Added support for `Contains`, `ContainsAll`, and `ContainsNone` operators in SurrealQL.
 - Added parsing of casting expressions (`<type>value`).
+- Added parsing of `true` and `false` literals.
 - Parameters can be explicitly typed with a cast (e.g. `<int>$param`), overriding the inferred type.
 
 ### Improvements
@@ -16,6 +17,7 @@
 - Explicit casts of parameters now work inside function calls (e.g. `string::lowercase(<string>$query)`).
 - Added parameter type inference for `string::lowercase` (its argument is a string, and so is its result).
 - Added parameter type inference for `geo::distance` (arguments share the geometry type of the other arguments, defaulting to a point, and the result is a float).
+- Added parameter type inference when comparing against raw values (e.g. `$free_only = false`, `$name = 'post'`, `$count > 5`). Whole numbers are inferred as integers.
 
 ## Version 0.9.2
 Released on November 25th 2026

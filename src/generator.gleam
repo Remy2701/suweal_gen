@@ -1,6 +1,7 @@
 import common.{type ParameterProperty, ParameterProperty}
 import extractor
 import gleam/dict
+import gleam/float
 import gleam/function
 import gleam/io
 import gleam/list
@@ -24,6 +25,7 @@ import omcg/id_case
 import omcg/module
 import omcg/module_common
 import suweal/node
+import suweal/surreal_ql
 import suweal/surreal_type.{type SurrealType}
 
 // ––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
@@ -818,6 +820,26 @@ fn string_function(node: node.Node) -> Result(#(String, List(node.Node)), Nil) {
   namespaced_function("string", node)
 }
 
+/// The type of a raw value, e.g. `'text'`, `false` or `5`.
+fn literal_type(node: node.Node) -> Result(SurrealType, Nil) {
+  case node {
+    node.Value(surreal_ql.String(_)) -> Ok(surreal_type.String)
+    node.Value(surreal_ql.Int(_)) -> Ok(surreal_type.Int)
+    node.Value(surreal_ql.Float(_)) -> Ok(surreal_type.Float)
+    node.Value(surreal_ql.Bool(_)) -> Ok(surreal_type.Bool)
+    node.Value(surreal_ql.Datetime(_)) -> Ok(surreal_type.Datetime)
+    // Numbers are parsed as floats and can be coerced to both types, a whole number is
+    // assumed to be an integer (use a cast otherwise, e.g. `<float>$price < 5`).
+    node.Number(value) ->
+      case float.floor(value) == value {
+        True -> Ok(surreal_type.Int)
+        False -> Ok(surreal_type.Float)
+      }
+    node.WrappedNode(inner) -> literal_type(inner)
+    _ -> Error(Nil)
+  }
+}
+
 /// The type returned by a function call, when it is known regardless of its arguments.
 fn function_result_type(node: node.Node) -> Result(SurrealType, Nil) {
   case array_function(node), string_function(node), geo_function(node) {
@@ -930,10 +952,11 @@ fn extract_own_comparison_parameter(
     // `<type>$param = field`, the cast fully determines the type.
     option.Some(type_), False ->
       Ok([explicit(simple_parameter(name, type_).property)])
-    // `$param = array::len(...)`, the type is given by the function, otherwise
+    // `$param = array::len(...)` or `$param = false`, the type is given by the function or the
+    // value, otherwise
     // `$param = field`, figure out the type of the field.
     option.None, False ->
-      case function_result_type(other) {
+      case function_result_type(other) |> result.or(literal_type(other)) {
         Ok(type_) -> Ok([simple_parameter(name, type_)])
         Error(_) ->
           pick_field(table_info.fields, other)
