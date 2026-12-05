@@ -1,5 +1,6 @@
 import common.{type ParameterProperty, ParameterProperty}
 import extractor
+import gleam/bool
 import gleam/dict
 import gleam/function
 import gleam/io
@@ -788,6 +789,50 @@ fn field_parameter(
   }
 }
 
+/// Matches a call to a function of the `array` namespace, e.g. `array::len($tags)`.
+fn array_function(node: node.Node) -> Result(#(String, List(node.Node)), Nil) {
+  case node {
+    node.BinaryOperator(
+      lhs: node.Identifier("array"),
+      operator: node.NamespaceAccess,
+      rhs: node.FunctionCall(node: node.Identifier(name), arguments:),
+    ) -> Ok(#(name, arguments))
+    node.WrappedNode(inner) -> array_function(inner)
+    _ -> Error(Nil)
+  }
+}
+
+/// The type returned by a function call, when it is known regardless of its arguments.
+fn function_result_type(node: node.Node) -> Result(SurrealType, Nil) {
+  case array_function(node) {
+    Ok(#("len", _)) -> Ok(surreal_type.Int)
+    _ -> Error(Nil)
+  }
+}
+
+/// The array type of an expression, used to type the other arguments of array functions
+/// which require all of their arguments to be of the same type (e.g. `array::intersect`).
+fn array_type_of(
+  node: node.Node,
+  table_info: extractor.TableInfo,
+) -> Result(SurrealType, Nil) {
+  case node, array_function(node) {
+    node.Casting(type_:, ..), _ -> Ok(type_)
+    node.WrappedNode(inner), _ -> array_type_of(inner, table_info)
+    _, Ok(#("intersect", arguments)) ->
+      list.find_map(arguments, array_type_of(_, table_info))
+    _, _ ->
+      pick_field(table_info.fields, node)
+      |> result.try(fn(f) {
+        case f.type_ {
+          surreal_type.Array(_) as type_
+          | surreal_type.Option(surreal_type.Array(_) as type_) -> Ok(type_)
+          _ -> Error(Nil)
+        }
+      })
+  }
+}
+
 /// Extracts the parameter of a comparison `lhs <op> rhs`, the parameter can be on either side
 /// and can be cast (`<int>$param`).
 fn extract_comparison_parameter(
@@ -799,13 +844,40 @@ fn extract_comparison_parameter(
   namespace: String,
 ) -> Result(List(ParameterInference), Nil) {
   // The parameter is preferably the rhs, otherwise the lhs.
+  // Parameters nested in function calls on either side (e.g. `array::len($tags) > 0`).
+  let nested = fn(node) {
+    extract_parameters(node, Error(Nil), table_info, tables, namespace)
+    |> result.unwrap([])
+  }
   use #(#(name, cast), other) <- result.try(
     case operand_parameter(rhs), operand_parameter(lhs) {
       Ok(parameter), _ -> Ok(#(parameter, lhs))
       _, Ok(parameter) -> Ok(#(parameter, rhs))
-      _, _ -> Error(Nil)
+      _, _ -> Ok(#(#("", option.None), node.None))
     },
   )
+  use <- bool.guard(name == "", Ok(list.append(nested(lhs), nested(rhs))))
+  use own <- result.map(extract_own_comparison_parameter(
+    name,
+    cast,
+    other,
+    operator,
+    table_info,
+    tables,
+    namespace,
+  ))
+  list.append(own, nested(other))
+}
+
+fn extract_own_comparison_parameter(
+  name: String,
+  cast: option.Option(SurrealType),
+  other: node.Node,
+  operator: node.Operator,
+  table_info: extractor.TableInfo,
+  tables: dict.Dict(String, extractor.TableInfo),
+  namespace: String,
+) -> Result(List(ParameterInference), Nil) {
   let is_equality = operator == node.Equal || operator == node.NotEqual
 
   case cast, is_equality && is_none(other) {
@@ -817,20 +889,25 @@ fn extract_comparison_parameter(
     // `<type>$param = field`, the cast fully determines the type.
     option.Some(type_), False ->
       Ok([explicit(simple_parameter(name, type_).property)])
+    // `$param = array::len(...)`, the type is given by the function, otherwise
     // `$param = field`, figure out the type of the field.
     option.None, False ->
-      pick_field(table_info.fields, other)
-      |> result.map(field_parameter(name, _, tables, namespace))
-      |> result.unwrap(ParameterProperty(
-        name: name,
-        type_: surreal_type.Object,
-        linked_enum: option.None,
-        dependencies: [],
-        nested: option.None,
-      ))
-      |> inferred
-      |> list.wrap
-      |> Ok
+      case function_result_type(other) {
+        Ok(type_) -> Ok([simple_parameter(name, type_)])
+        Error(_) ->
+          pick_field(table_info.fields, other)
+          |> result.map(field_parameter(name, _, tables, namespace))
+          |> result.unwrap(ParameterProperty(
+            name: name,
+            type_: surreal_type.Object,
+            linked_enum: option.None,
+            dependencies: [],
+            nested: option.None,
+          ))
+          |> inferred
+          |> list.wrap
+          |> Ok
+      }
   }
 }
 
@@ -904,6 +981,36 @@ fn extract_parameters(
       |> list.filter_map(function.identity)
       |> list.flatten()
       |> Ok
+    // `array::len($array)`, the argument is an array of unknown type.
+    // `array::intersect(a, b)`, all the arguments share the same array type.
+    node.BinaryOperator(operator: node.NamespaceAccess, ..) ->
+      case array_function(node) {
+        Ok(#("len", [argument])) ->
+          extract_parameters(
+            argument,
+            Ok(surreal_type.Array(surreal_type.Object)),
+            table_info,
+            tables,
+            namespace,
+          )
+        Ok(#("intersect", arguments)) -> {
+          let type_ =
+            list.find_map(arguments, array_type_of(_, table_info))
+            |> result.or(expected_type)
+            |> result.unwrap(surreal_type.Array(surreal_type.Object))
+          arguments
+          |> list.filter_map(extract_parameters(
+            _,
+            Ok(type_),
+            table_info,
+            tables,
+            namespace,
+          ))
+          |> list.flatten()
+          |> Ok
+        }
+        _ -> Error(Nil)
+      }
     // Cast parameter `<type>${name}`, the cast gives the type directly.
     node.Casting(type_:, expression: node.Parameter(name)) ->
       Ok([explicit(simple_parameter(name, type_).property)])
