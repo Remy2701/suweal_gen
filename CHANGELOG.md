@@ -7,6 +7,7 @@
 
 ### Improvements
 - Added type inference for `Contains`, `ContainsAll`, and `ContainsNone` operators in SurrealQL.
+- Added parameter type inference for deeply nested operations
 
 ## Version 0.9.2
 Released on November 25th 2026

@@ -1,0 +1,112 @@
+---
+version: 2.0.3
+title: SelectDeeplyNestedConditions
+---
+import db/test/select_nested_conditions_post
+import gleam/option
+import suweal/node
+import suweal/surreal_ql
+
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+//                                Query result                                //
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+
+pub type QueryResult = select_nested_conditions_post.Post
+
+pub const to_json = select_nested_conditions_post.to_json
+
+pub const decoder = select_nested_conditions_post.decoder
+
+pub fn parameters(
+  title title: String,
+  min min: Int,
+  max max: option.Option(Int),
+  note note: option.Option(String),
+) -> List(#(String, surreal_ql.SurrealQL)) {
+  [
+    #("title", surreal_ql.String(title)),
+    #("min", surreal_ql.Int(min)),
+    #(
+      "max",
+      surreal_ql.nullable(
+        max,
+        fn(value) {
+          surreal_ql.Int(value)
+        },
+      ),
+    ),
+    #(
+      "note",
+      surreal_ql.nullable(
+        note,
+        fn(value) {
+          surreal_ql.String(value)
+        },
+      ),
+    ),
+  ]
+}
+
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+//                                 Raw query                                  //
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+
+pub const query_string = "SELECT * FROM post WHERE (title = $title && (views > $min || ($max != NONE && views < $max))) || note = $note;\n"
+
+pub const query_node = [
+  node.Select(
+    fields: [
+      node.SelectField(field: node.All, alias: option.None, value: False),
+    ],
+    only: False,
+    table: "post",
+    where: option.Some(
+      node.BinaryOperator(
+        lhs: node.WrappedNode(
+          node: node.BinaryOperator(
+            lhs: node.BinaryOperator(
+              lhs: node.Identifier("title"),
+              operator: node.Equal,
+              rhs: node.Parameter("title"),
+            ),
+            operator: node.And,
+            rhs: node.WrappedNode(
+              node: node.BinaryOperator(
+                lhs: node.BinaryOperator(
+                  lhs: node.Identifier("views"),
+                  operator: node.GreaterThan,
+                  rhs: node.Parameter("min"),
+                ),
+                operator: node.Or,
+                rhs: node.WrappedNode(
+                  node: node.BinaryOperator(
+                    lhs: node.BinaryOperator(
+                      lhs: node.Parameter("max"),
+                      operator: node.NotEqual,
+                      rhs: node.None,
+                    ),
+                    operator: node.And,
+                    rhs: node.BinaryOperator(
+                      lhs: node.Identifier("views"),
+                      operator: node.LessThan,
+                      rhs: node.Parameter("max"),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        operator: node.Or,
+        rhs: node.BinaryOperator(
+          lhs: node.Identifier("note"),
+          operator: node.Equal,
+          rhs: node.Parameter("note"),
+        ),
+      ),
+    ),
+    order: option.None,
+    limit: option.None,
+    group_all: False,
+  ),
+]

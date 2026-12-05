@@ -630,6 +630,210 @@ fn pick_field(
   }
 }
 
+/// Where the type of a parameter comes from.
+///
+/// An `Explicit` type (e.g. from a cast `<int>$param`) always wins over an `Inferred` one
+/// when the same parameter is used multiple times.
+type TypeSource {
+  Inferred
+  Explicit
+}
+
+/// A parameter found in a query along with how its type was determined.
+type ParameterInference {
+  ParameterInference(property: ParameterProperty, source: TypeSource)
+}
+
+fn inferred(property: ParameterProperty) -> ParameterInference {
+  ParameterInference(property:, source: Inferred)
+}
+
+fn explicit(property: ParameterProperty) -> ParameterInference {
+  ParameterInference(property:, source: Explicit)
+}
+
+fn simple_parameter(name: String, type_: SurrealType) -> ParameterInference {
+  inferred(ParameterProperty(
+    name: name,
+    type_: type_,
+    linked_enum: option.None,
+    dependencies: [],
+    nested: option.None,
+  ))
+}
+
+/// Extracts the parameter (and its explicit type, when cast) from an operand.
+///
+/// `$name` -> `#(name, None)`, `<type>$name` -> `#(name, Some(type))`.
+fn operand_parameter(
+  node: node.Node,
+) -> Result(#(String, option.Option(SurrealType)), Nil) {
+  case node {
+    node.Parameter(name) -> Ok(#(name, option.None))
+    node.Casting(type_:, expression:) ->
+      operand_parameter(expression)
+      |> result.map(fn(parameter) { #(parameter.0, option.Some(type_)) })
+    node.WrappedNode(inner) -> operand_parameter(inner)
+    _ -> Error(Nil)
+  }
+}
+
+fn is_none(node: node.Node) -> Bool {
+  case node {
+    node.None -> True
+    node.WrappedNode(inner) -> is_none(inner)
+    _ -> False
+  }
+}
+
+/// Builds the parameter property for a parameter compared against a table field.
+fn field_parameter(
+  name: String,
+  f: extractor.TableField,
+  tables: dict.Dict(String, extractor.TableInfo),
+  namespace: String,
+) -> ParameterProperty {
+  case f.name, f.type_ {
+    "id", surreal_type.Identifier(identifier_name) -> {
+      case string.contains(identifier_name, ".") {
+        True ->
+          ParameterProperty(
+            name: name,
+            type_: f.type_,
+            linked_enum: option.None,
+            dependencies: [],
+            nested: option.None,
+          )
+        _ ->
+          ParameterProperty(
+            name: name,
+            type_: surreal_type.Identifier(namespace <> "." <> identifier_name),
+            linked_enum: option.None,
+            dependencies: [],
+            nested: option.None,
+          )
+      }
+    }
+    _, surreal_type.Record(record_name) ->
+      case dict.get(tables, record_name) {
+        Ok(info) ->
+          ParameterProperty(
+            name: name,
+            type_: surreal_type.Identifier(
+              id_case.namespace_of(info.path)
+              <> "."
+              <> id_case.string_to_pascal_case(record_name),
+            ),
+            linked_enum: option.None,
+            dependencies: [],
+            nested: option.None,
+          )
+        _ ->
+          ParameterProperty(
+            name: name,
+            type_: surreal_type.Identifier(name),
+            linked_enum: option.None,
+            dependencies: [],
+            nested: option.None,
+          )
+      }
+    _, surreal_type.String ->
+      ParameterProperty(
+        name: name,
+        type_: surreal_type.String,
+        linked_enum: option.map(f.linked_enum, fn(enum) {
+          case string.contains(enum, ".") {
+            False -> namespace <> "." <> id_case.string_to_pascal_case(enum)
+            True -> enum
+          }
+        }),
+        dependencies: f.dependencies,
+        nested: option.None,
+      )
+    _, surreal_type.Option(surreal_type.String) ->
+      ParameterProperty(
+        name: name,
+        type_: surreal_type.Option(surreal_type.String),
+        linked_enum: option.map(f.linked_enum, fn(enum) {
+          case string.contains(enum, ".") {
+            False -> namespace <> "." <> id_case.string_to_pascal_case(enum)
+            True -> enum
+          }
+        }),
+        dependencies: f.dependencies,
+        nested: option.None,
+      )
+    _, surreal_type.Object ->
+      ParameterProperty(
+        name: name,
+        type_: f.type_,
+        linked_enum: option.None,
+        dependencies: [],
+        nested: case f.object_fields {
+          [] -> option.None
+          _ ->
+            option.Some(
+              namespace <> "." <> id_case.string_to_pascal_case(f.name),
+            )
+        },
+      )
+    _, _ ->
+      ParameterProperty(
+        name: name,
+        type_: f.type_,
+        linked_enum: option.None,
+        dependencies: [],
+        nested: option.None,
+      )
+  }
+}
+
+/// Extracts the parameter of a comparison `lhs <op> rhs`, the parameter can be on either side
+/// and can be cast (`<int>$param`).
+fn extract_comparison_parameter(
+  lhs: node.Node,
+  rhs: node.Node,
+  operator: node.Operator,
+  table_info: extractor.TableInfo,
+  tables: dict.Dict(String, extractor.TableInfo),
+  namespace: String,
+) -> Result(List(ParameterInference), Nil) {
+  // The parameter is preferably the rhs, otherwise the lhs.
+  use #(#(name, cast), other) <- result.try(
+    case operand_parameter(rhs), operand_parameter(lhs) {
+      Ok(parameter), _ -> Ok(#(parameter, lhs))
+      _, Ok(parameter) -> Ok(#(parameter, rhs))
+      _, _ -> Error(Nil)
+    },
+  )
+  let is_equality = operator == node.Equal || operator == node.NotEqual
+
+  case cast, is_equality && is_none(other) {
+    // `$param = NONE`, the parameter is nullable but its inner type is unknown.
+    option.None, True ->
+      Ok([simple_parameter(name, surreal_type.Option(surreal_type.None))])
+    option.Some(type_), True ->
+      Ok([explicit(simple_parameter(name, surreal_type.Option(type_)).property)])
+    // `<type>$param = field`, the cast fully determines the type.
+    option.Some(type_), False ->
+      Ok([explicit(simple_parameter(name, type_).property)])
+    // `$param = field`, figure out the type of the field.
+    option.None, False ->
+      pick_field(table_info.fields, other)
+      |> result.map(field_parameter(name, _, tables, namespace))
+      |> result.unwrap(ParameterProperty(
+        name: name,
+        type_: surreal_type.Object,
+        linked_enum: option.None,
+        dependencies: [],
+        nested: option.None,
+      ))
+      |> inferred
+      |> list.wrap
+      |> Ok
+  }
+}
+
 /// Extracts the parameters from a given node based on the expected type and table information.
 fn extract_parameters(
   node: node.Node,
@@ -637,195 +841,60 @@ fn extract_parameters(
   table_info: extractor.TableInfo,
   tables: dict.Dict(String, extractor.TableInfo),
   namespace: String,
-) {
+) -> Result(List(ParameterInference), Nil) {
   case node {
-    // Equality check with None `${name} = none`
-    node.BinaryOperator(
-      lhs: node.Parameter(name),
-      operator: node.Equal,
-      rhs: node.None,
-    ) -> {
-      Ok([
-        ParameterProperty(
-          name: name,
-          type_: surreal_type.Option(surreal_type.None),
-          linked_enum: option.None,
-          dependencies: [],
-          nested: option.None,
-        ),
-      ])
-    }
     // Equality | Comparison check for parameters `lhs >= rhs`
-    node.BinaryOperator(lhs:, operator: node.Equal, rhs:)
-    | node.BinaryOperator(lhs:, operator: node.NotEqual, rhs:)
-    | node.BinaryOperator(lhs:, operator: node.GreaterThan, rhs:)
-    | node.BinaryOperator(lhs:, operator: node.GreaterThanOrEqual, rhs:)
-    | node.BinaryOperator(lhs:, operator: node.LessThan, rhs:)
-    | node.BinaryOperator(lhs:, operator: node.LessThanOrEqual, rhs:) ->
-      case rhs {
-        node.Parameter(name) -> {
-          // Assigning parameter property to a value.
-          // Figure out the type of the lhs and add it to the parameters list
-          pick_field(table_info.fields, lhs)
-          |> result.map(fn(f) {
-            case f.name, f.type_ {
-              "id", surreal_type.Identifier(identifier_name) -> {
-                case string.contains(identifier_name, ".") {
-                  True ->
-                    ParameterProperty(
-                      name: name,
-                      type_: f.type_,
-                      linked_enum: option.None,
-                      dependencies: [],
-                      nested: option.None,
-                    )
-                  _ ->
-                    ParameterProperty(
-                      name: name,
-                      type_: surreal_type.Identifier(
-                        namespace <> "." <> identifier_name,
-                      ),
-                      linked_enum: option.None,
-                      dependencies: [],
-                      nested: option.None,
-                    )
-                }
-              }
-              _, surreal_type.Record(record_name) ->
-                case dict.get(tables, record_name) {
-                  Ok(info) ->
-                    ParameterProperty(
-                      name: name,
-                      type_: surreal_type.Identifier(
-                        id_case.namespace_of(info.path)
-                        <> "."
-                        <> id_case.string_to_pascal_case(record_name),
-                      ),
-                      linked_enum: option.None,
-                      dependencies: [],
-                      nested: option.None,
-                    )
-                  _ ->
-                    ParameterProperty(
-                      name: name,
-                      type_: surreal_type.Identifier(name),
-                      linked_enum: option.None,
-                      dependencies: [],
-                      nested: option.None,
-                    )
-                }
-              _, surreal_type.String ->
-                ParameterProperty(
-                  name: name,
-                  type_: surreal_type.String,
-                  linked_enum: option.map(f.linked_enum, fn(enum) {
-                    case string.contains(enum, ".") {
-                      False ->
-                        namespace <> "." <> id_case.string_to_pascal_case(enum)
-                      True -> enum
-                    }
-                  }),
-                  dependencies: f.dependencies,
-                  nested: option.None,
-                )
-              _, surreal_type.Option(surreal_type.String) ->
-                ParameterProperty(
-                  name: name,
-                  type_: surreal_type.Option(surreal_type.String),
-                  linked_enum: option.map(f.linked_enum, fn(enum) {
-                    case string.contains(enum, ".") {
-                      False ->
-                        namespace <> "." <> id_case.string_to_pascal_case(enum)
-                      True -> enum
-                    }
-                  }),
-                  dependencies: f.dependencies,
-                  nested: option.None,
-                )
-              _, surreal_type.Object -> {
-                ParameterProperty(
-                  name: name,
-                  type_: f.type_,
-                  linked_enum: option.None,
-                  dependencies: [],
-                  nested: case f.object_fields {
-                    [] -> option.None
-                    _ ->
-                      option.Some(
-                        namespace
-                        <> "."
-                        <> id_case.string_to_pascal_case(f.name),
-                      )
-                  },
-                )
-              }
-              _, _ ->
-                ParameterProperty(
-                  name: name,
-                  type_: f.type_,
-                  linked_enum: option.None,
-                  dependencies: [],
-                  nested: option.None,
-                )
-            }
-          })
-          |> result.unwrap(ParameterProperty(
-            name: name,
-            type_: surreal_type.Object,
-            linked_enum: option.None,
-            dependencies: [],
-            nested: option.None,
-          ))
-          |> list.wrap()
-          |> Ok
-        }
-        _ -> Error(Nil)
-      }
+    node.BinaryOperator(lhs:, operator: node.Equal as operator, rhs:)
+    | node.BinaryOperator(lhs:, operator: node.NotEqual as operator, rhs:)
+    | node.BinaryOperator(lhs:, operator: node.GreaterThan as operator, rhs:)
+    | node.BinaryOperator(
+        lhs:,
+        operator: node.GreaterThanOrEqual as operator,
+        rhs:,
+      )
+    | node.BinaryOperator(lhs:, operator: node.LessThan as operator, rhs:)
+    | node.BinaryOperator(
+        lhs:,
+        operator: node.LessThanOrEqual as operator,
+        rhs:,
+      ) ->
+      extract_comparison_parameter(
+        lhs,
+        rhs,
+        operator,
+        table_info,
+        tables,
+        namespace,
+      )
     // Containment checks `lhs CONTAINS $value`, `lhs CONTAINS ALL $values`
     // and `lhs CONTAINS NONE $values`.
-    node.BinaryOperator(
-      lhs:,
-      operator: node.Contains,
-      rhs: node.Parameter(name),
-    )
-    | node.BinaryOperator(
-        lhs:,
-        operator: node.ContainsAll,
-        rhs: node.Parameter(name),
-      )
-    | node.BinaryOperator(
-        lhs:,
-        operator: node.ContainsNone,
-        rhs: node.Parameter(name),
-      ) -> {
-      let is_single = case node {
-        node.BinaryOperator(operator: node.Contains, ..) -> True
-        _ -> False
+    node.BinaryOperator(lhs:, operator: node.Contains as operator, rhs:)
+    | node.BinaryOperator(lhs:, operator: node.ContainsAll as operator, rhs:)
+    | node.BinaryOperator(lhs:, operator: node.ContainsNone as operator, rhs:) -> {
+      use #(name, cast) <- result.map(operand_parameter(rhs))
+      case cast {
+        option.Some(type_) -> [explicit(simple_parameter(name, type_).property)]
+        option.None -> {
+          let is_single = operator == node.Contains
+          let type_ =
+            pick_field(table_info.fields, lhs)
+            |> result.map(fn(f) {
+              case f.type_, is_single {
+                surreal_type.Array(inner), True
+                | surreal_type.Option(surreal_type.Array(inner)), True
+                -> inner
+                surreal_type.Option(inner), False -> inner
+                other, False -> other
+                other, True -> other
+              }
+            })
+            |> result.unwrap(surreal_type.Object)
+          [simple_parameter(name, type_)]
+        }
       }
-      let type_ =
-        pick_field(table_info.fields, lhs)
-        |> result.map(fn(f) {
-          case f.type_, is_single {
-            surreal_type.Array(inner), True
-            | surreal_type.Option(surreal_type.Array(inner)), True
-            -> inner
-            surreal_type.Option(inner), False -> inner
-            other, False -> other
-            other, True -> other
-          }
-        })
-        |> result.unwrap(surreal_type.Object)
-      Ok([
-        ParameterProperty(
-          name: name,
-          type_: type_,
-          linked_enum: option.None,
-          dependencies: [],
-          nested: option.None,
-        ),
-      ])
     }
-    // And | Or logical operators for combining conditions.
+    // And | Or logical operators for combining conditions, each side is inferred independently
+    // (and can itself be nested) and the results are merged by `complete_parameter_extraction`.
     node.BinaryOperator(lhs:, operator: node.And, rhs:)
     | node.BinaryOperator(lhs:, operator: node.Or, rhs:) ->
       [
@@ -835,53 +904,99 @@ fn extract_parameters(
       |> list.filter_map(function.identity)
       |> list.flatten()
       |> Ok
-    // Single parameter `${name}
+    // Cast parameter `<type>${name}`, the cast gives the type directly.
+    node.Casting(type_:, expression: node.Parameter(name)) ->
+      Ok([explicit(simple_parameter(name, type_).property)])
+    // Single parameter `${name}`
     node.Parameter(name) ->
       case expected_type {
-        Ok(type_) ->
-          Ok([
-            ParameterProperty(
-              name: name,
-              type_: type_,
-              linked_enum: option.None,
-              dependencies: [],
-              nested: option.None,
-            ),
-          ])
+        Ok(type_) -> Ok([simple_parameter(name, type_)])
         _ -> Error(Nil)
       }
     // Wrapped node containing another node `({inner})`.
-    node.WrappedNode(inner) -> {
+    node.WrappedNode(inner) ->
       extract_parameters(inner, expected_type, table_info, tables, namespace)
-    }
     _ -> Error(Nil)
   }
 }
 
+/// Merges the occurrences of each parameter into a single property.
+///
+/// - An explicit type wins over an inferred one.
+/// - A `none` check (`$param != NONE`) makes the parameter optional.
 fn complete_parameter_extraction(
-  parameters: List(ParameterProperty),
+  parameters: List(ParameterInference),
 ) -> List(ParameterProperty) {
-  list.fold(parameters, [], fn(acc: List(ParameterProperty), param) {
-    case list.find(acc, fn(item) { item.name == param.name }) {
-      Ok(property) ->
-        list.filter(acc, fn(p) { p.name != param.name })
-        |> list.append([
-          ParameterProperty(..param, type_: case property.type_, param.type_ {
-            surreal_type.Option(surreal_type.None), surreal_type.Option(inner)
-            -> surreal_type.Option(inner)
-            surreal_type.Option(surreal_type.None), inner ->
-              surreal_type.Option(inner)
-            surreal_type.Option(inner), surreal_type.Option(surreal_type.None)
-            -> surreal_type.Option(inner)
-            inner, surreal_type.Option(surreal_type.None) ->
-              surreal_type.Option(inner)
-            a, b if a == b -> a
-            _, _ -> param.type_
-          }),
-        ])
+  list.fold(parameters, [], fn(acc: List(ParameterInference), param) {
+    case
+      list.find(acc, fn(item) { item.property.name == param.property.name })
+    {
+      Ok(previous) ->
+        list.filter(acc, fn(p) { p.property.name != param.property.name })
+        |> list.append([merge_inference(previous, param)])
       Error(_) -> list.append(acc, [param])
     }
   })
+  |> list.map(fn(inference) { inference.property })
+}
+
+fn merge_inference(
+  previous: ParameterInference,
+  next: ParameterInference,
+) -> ParameterInference {
+  let is_none_check = fn(type_) {
+    type_ == surreal_type.Option(surreal_type.None)
+  }
+  let merge_types = fn(previous: SurrealType, next: SurrealType) {
+    case previous, next {
+      surreal_type.Option(surreal_type.None), surreal_type.Option(inner) ->
+        surreal_type.Option(inner)
+      surreal_type.Option(surreal_type.None), inner ->
+        surreal_type.Option(inner)
+      surreal_type.Option(inner), surreal_type.Option(surreal_type.None) ->
+        surreal_type.Option(inner)
+      inner, surreal_type.Option(surreal_type.None) ->
+        surreal_type.Option(inner)
+      a, b if a == b -> a
+      _, b -> b
+    }
+  }
+
+  case previous.source, next.source {
+    // The explicit type is kept, only nullability is propagated.
+    Explicit, Inferred ->
+      case is_none_check(next.property.type_) {
+        True ->
+          ParameterInference(
+            ..previous,
+            property: ParameterProperty(
+              ..previous.property,
+              type_: merge_types(previous.property.type_, next.property.type_),
+            ),
+          )
+        False -> previous
+      }
+    Inferred, Explicit ->
+      case is_none_check(previous.property.type_) {
+        True ->
+          ParameterInference(
+            ..next,
+            property: ParameterProperty(
+              ..next.property,
+              type_: merge_types(previous.property.type_, next.property.type_),
+            ),
+          )
+        False -> next
+      }
+    _, _ ->
+      ParameterInference(
+        ..next,
+        property: ParameterProperty(
+          ..next.property,
+          type_: merge_types(previous.property.type_, next.property.type_),
+        ),
+      )
+  }
 }
 
 // ––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
