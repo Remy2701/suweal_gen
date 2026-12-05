@@ -54,3 +54,19 @@ pub fn select_deeply_nested_conditions_test() {
   )
   |> birdie.snap("SelectDeeplyNestedConditions")
 }
+
+pub fn select_explicit_cast_conditions_test() {
+  generate(
+    "SELECT * FROM post WHERE (<string>$term = title || $term = NONE) && <int>$min_views < views && <bool>$flag;",
+    "cast",
+  )
+  |> birdie.snap("SelectExplicitCastConditions")
+}
+
+pub fn select_cast_overrides_inference_test() {
+  generate(
+    "SELECT * FROM post WHERE views = <float>$views || (title = $title && <string>$title != NONE);",
+    "override",
+  )
+  |> birdie.snap("SelectCastOverridesInference")
+}

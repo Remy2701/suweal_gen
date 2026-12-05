@@ -4,10 +4,13 @@
 
 ### New features
 - Added support for `Contains`, `ContainsAll`, and `ContainsNone` operators in SurrealQL.
+- Added parsing of casting expressions (`<type>value`).
+- Parameters can be explicitly typed with a cast (e.g. `<int>$param`), overriding the inferred type.
 
 ### Improvements
 - Added type inference for `Contains`, `ContainsAll`, and `ContainsNone` operators in SurrealQL.
 - Added parameter type inference for deeply nested operations
+- `$param != NONE` and parameters on the left of a comparison are now inferred
 
 ## Version 0.9.2
 Released on November 25th 2026

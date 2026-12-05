@@ -886,3 +886,44 @@ pub fn parse_contains_operators_test() {
   assert operator_of(parse_assert(define("CONTAINS NONE"))) == node.ContainsNone
   assert operator_of(parse_assert(define("CONTAINSNONE"))) == node.ContainsNone
 }
+
+pub fn parse_casting_test() {
+  let assert Ok(tokens) =
+    lexer.tokenize("./src/db/test", "SELECT * FROM post WHERE <int>$a < views;")
+    as "Failed to tokenize input"
+  let assert Ok([node.Select(where: option.Some(where), ..)]) =
+    parser.parse(tokens)
+    as "Failed to parse input"
+
+  assert where
+    == node.BinaryOperator(
+      lhs: node.Casting(
+        type_: surreal_type.Int,
+        expression: node.Parameter("a"),
+      ),
+      operator: node.LessThan,
+      rhs: node.Identifier("views"),
+    )
+}
+
+pub fn parse_nested_casting_test() {
+  let assert Ok(tokens) =
+    lexer.tokenize(
+      "./src/db/test",
+      "SELECT * FROM post WHERE tags CONTAINSALL <array<string>>$tags;",
+    )
+    as "Failed to tokenize input"
+  let assert Ok([node.Select(where: option.Some(where), ..)]) =
+    parser.parse(tokens)
+    as "Failed to parse input"
+
+  assert where
+    == node.BinaryOperator(
+      lhs: node.Identifier("tags"),
+      operator: node.ContainsAll,
+      rhs: node.Casting(
+        type_: surreal_type.Array(surreal_type.String),
+        expression: node.Parameter("tags"),
+      ),
+    )
+}

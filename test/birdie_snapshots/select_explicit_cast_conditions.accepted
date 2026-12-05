@@ -1,0 +1,90 @@
+---
+version: 2.0.3
+title: SelectExplicitCastConditions
+---
+import db/test/select_nested_conditions_post
+import gleam/option
+import suweal/node
+import suweal/surreal_ql
+import suweal/surreal_type
+
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+//                                Query result                                //
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+
+pub type QueryResult = select_nested_conditions_post.Post
+
+pub const to_json = select_nested_conditions_post.to_json
+
+pub const decoder = select_nested_conditions_post.decoder
+
+pub fn parameters(
+  term term: option.Option(String),
+  min_views min_views: Int,
+  flag flag: Bool,
+) -> List(#(String, surreal_ql.SurrealQL)) {
+  [
+    #(
+      "term",
+      surreal_ql.nullable(
+        term,
+        fn(value) {
+          surreal_ql.String(value)
+        },
+      ),
+    ),
+    #("min_views", surreal_ql.Int(min_views)),
+    #("flag", surreal_ql.Bool(flag)),
+  ]
+}
+
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+//                                 Raw query                                  //
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+
+pub const query_string = "SELECT * FROM post WHERE (<string>$term = title || $term = NONE) && <int>$min_views < views && <bool>$flag;\n"
+
+pub const query_node = [
+  node.Select(
+    fields: [
+      node.SelectField(field: node.All, alias: option.None, value: False),
+    ],
+    only: False,
+    table: "post",
+    where: option.Some(
+      node.BinaryOperator(
+        lhs: node.WrappedNode(
+          node: node.BinaryOperator(
+            lhs: node.BinaryOperator(
+              lhs: node.Casting(type_: surreal_type.String, expression: node.Parameter("term")),
+              operator: node.Equal,
+              rhs: node.Identifier("title"),
+            ),
+            operator: node.Or,
+            rhs: node.BinaryOperator(
+              lhs: node.Parameter("term"),
+              operator: node.Equal,
+              rhs: node.None,
+            ),
+          ),
+        ),
+        operator: node.And,
+        rhs: node.BinaryOperator(
+          lhs: node.BinaryOperator(
+            lhs: node.Casting(
+              type_: surreal_type.Int,
+              expression: node.Parameter("min_views"),
+            ),
+            operator: node.LessThan,
+            rhs: node.Identifier("views"),
+          ),
+          operator: node.And,
+          rhs: node.Casting(type_: surreal_type.Bool, expression: node.Parameter("flag")),
+        ),
+      ),
+    ),
+    order: option.None,
+    limit: option.None,
+    group_all: False,
+  ),
+]

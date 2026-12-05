@@ -1,0 +1,81 @@
+---
+version: 2.0.3
+title: SelectCastOverridesInference
+---
+import db/test/select_nested_conditions_post
+import gleam/option
+import suweal/node
+import suweal/surreal_ql
+import suweal/surreal_type
+
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+//                                Query result                                //
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+
+pub type QueryResult = select_nested_conditions_post.Post
+
+pub const to_json = select_nested_conditions_post.to_json
+
+pub const decoder = select_nested_conditions_post.decoder
+
+pub fn parameters(views views: Float, title title: option.Option(String)) -> List(#(String, surreal_ql.SurrealQL)) {
+  [
+    #("views", surreal_ql.Float(views)),
+    #(
+      "title",
+      surreal_ql.nullable(
+        title,
+        fn(value) {
+          surreal_ql.String(value)
+        },
+      ),
+    ),
+  ]
+}
+
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+//                                 Raw query                                  //
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+
+pub const query_string = "SELECT * FROM post WHERE views = <float>$views || (title = $title && <string>$title != NONE);\n"
+
+pub const query_node = [
+  node.Select(
+    fields: [
+      node.SelectField(field: node.All, alias: option.None, value: False),
+    ],
+    only: False,
+    table: "post",
+    where: option.Some(
+      node.BinaryOperator(
+        lhs: node.BinaryOperator(
+          lhs: node.Identifier("views"),
+          operator: node.Equal,
+          rhs: node.Casting(type_: surreal_type.Float, expression: node.Parameter("views")),
+        ),
+        operator: node.Or,
+        rhs: node.WrappedNode(
+          node: node.BinaryOperator(
+            lhs: node.BinaryOperator(
+              lhs: node.Identifier("title"),
+              operator: node.Equal,
+              rhs: node.Parameter("title"),
+            ),
+            operator: node.And,
+            rhs: node.BinaryOperator(
+              lhs: node.Casting(
+                type_: surreal_type.String,
+                expression: node.Parameter("title"),
+              ),
+              operator: node.NotEqual,
+              rhs: node.None,
+            ),
+          ),
+        ),
+      ),
+    ),
+    order: option.None,
+    limit: option.None,
+    group_all: False,
+  ),
+]

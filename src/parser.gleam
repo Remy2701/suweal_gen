@@ -316,6 +316,13 @@ fn consume_value(
       use lambda, input <- consume_lambda(input)
       next(lambda, input)
     }
+    // Casting `<type>value`
+    [Positioned(lexer.LeftAngle, ..), ..rest] -> {
+      use type_, input <- consume_type(rest)
+      use input <- consume_keyword(lexer.RightAngle, input)
+      use expression, input <- consume_value(input)
+      next(node.Casting(type_:, expression:), input)
+    }
     [token, ..] -> #(
       ParserState([]),
       Failure(UnexpectedToken([NodeExpression], token)),
