@@ -15,6 +15,7 @@
 - Added parameter type inference inside nested `SELECT` queries (`WHERE` and `LIMIT`), resolved against the nested query's own table.
 - Explicit casts of parameters now work inside function calls (e.g. `string::lowercase(<string>$query)`).
 - Added parameter type inference for `string::lowercase` (its argument is a string, and so is its result).
+- Added parameter type inference for `geo::distance` (arguments share the geometry type of the other arguments, defaulting to a point, and the result is a float).
 
 ## Version 0.9.2
 Released on November 25th 2026

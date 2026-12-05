@@ -810,16 +810,41 @@ fn array_function(node: node.Node) -> Result(#(String, List(node.Node)), Nil) {
   namespaced_function("array", node)
 }
 
+fn geo_function(node: node.Node) -> Result(#(String, List(node.Node)), Nil) {
+  namespaced_function("geo", node)
+}
+
 fn string_function(node: node.Node) -> Result(#(String, List(node.Node)), Nil) {
   namespaced_function("string", node)
 }
 
 /// The type returned by a function call, when it is known regardless of its arguments.
 fn function_result_type(node: node.Node) -> Result(SurrealType, Nil) {
-  case array_function(node), string_function(node) {
-    Ok(#("len", _)), _ -> Ok(surreal_type.Int)
-    _, Ok(#("lowercase", _)) -> Ok(surreal_type.String)
-    _, _ -> Error(Nil)
+  case array_function(node), string_function(node), geo_function(node) {
+    Ok(#("len", _)), _, _ -> Ok(surreal_type.Int)
+    _, Ok(#("lowercase", _)), _ -> Ok(surreal_type.String)
+    _, _, Ok(#("distance", _)) -> Ok(surreal_type.Float)
+    _, _, _ -> Error(Nil)
+  }
+}
+
+/// The geometry type of an expression, used to type the other arguments of geo functions
+/// which operate on geometries of the same type (e.g. `geo::distance`).
+fn geometry_type_of(
+  node: node.Node,
+  table_info: extractor.TableInfo,
+) -> Result(SurrealType, Nil) {
+  case node {
+    node.Casting(type_:, ..) -> Ok(type_)
+    node.WrappedNode(inner) -> geometry_type_of(inner, table_info)
+    _ ->
+      pick_field(table_info.fields, node)
+      |> result.map(fn(f) {
+        case f.type_ {
+          surreal_type.Option(inner) -> inner
+          type_ -> type_
+        }
+      })
   }
 }
 
@@ -1085,17 +1110,33 @@ fn extract_parameters(
           |> list.flatten()
           |> Ok
         }
-        // Any other namespaced function, e.g. `string::lowercase(<string>$query)`.
         _, _ ->
-          case namespaced_function_arguments(node) {
-            Ok(arguments) ->
+          case geo_function(node), namespaced_function_arguments(node) {
+            // `geo::distance(a, b)`, both arguments are of the same geometry type.
+            Ok(#("distance", arguments)), _ -> {
+              let type_ =
+                list.find_map(arguments, geometry_type_of(_, table_info))
+                |> result.unwrap(surreal_type.Point)
+              arguments
+              |> list.filter_map(extract_parameters(
+                _,
+                Ok(type_),
+                table_info,
+                tables,
+                namespace,
+              ))
+              |> list.flatten()
+              |> Ok
+            }
+            // Any other namespaced function, e.g. `string::len(<string>$query)`.
+            _, Ok(arguments) ->
               extract_function_arguments(
                 arguments,
                 table_info,
                 tables,
                 namespace,
               )
-            Error(_) -> Error(Nil)
+            _, Error(_) -> Error(Nil)
           }
       }
     // Function call `function(<string>$query)`.

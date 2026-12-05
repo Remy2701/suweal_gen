@@ -1,0 +1,87 @@
+---
+version: 2.0.3
+title: SelectGeoDistanceParams
+---
+import db/test/select_geo_functions_post
+import gleam/option
+import suweal/node
+import suweal/point
+import suweal/surreal_ql
+import suweal/surreal_type
+
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+//                                Query result                                //
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+
+pub type QueryResult = select_geo_functions_post.Post
+
+pub const to_json = select_geo_functions_post.to_json
+
+pub const decoder = select_geo_functions_post.decoder
+
+pub fn parameters(
+  from from: point.Point,
+  to to: point.Point,
+  a a: point.Point,
+  b b: point.Point,
+  max max: Float,
+) -> List(#(String, surreal_ql.SurrealQL)) {
+  [
+    #("from", point.to_surql(from)),
+    #("to", point.to_surql(to)),
+    #("a", point.to_surql(a)),
+    #("b", point.to_surql(b)),
+    #("max", surreal_ql.Float(max)),
+  ]
+}
+
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+//                                 Raw query                                  //
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+
+pub const query_string = "SELECT * FROM post WHERE geo::distance($from, $to) < 10 && geo::distance(<geometry<point>>$a, $b) < $max;\n"
+
+pub const query_node = [
+  node.Select(
+    fields: [
+      node.SelectField(field: node.All, alias: option.None, value: False),
+    ],
+    only: False,
+    table: "post",
+    where: option.Some(
+      node.BinaryOperator(
+        lhs: node.BinaryOperator(
+          lhs: node.BinaryOperator(
+            lhs: node.Identifier("geo"),
+            operator: node.NamespaceAccess,
+            rhs: node.FunctionCall(
+              node: node.Identifier("distance"),
+              arguments: [node.Parameter("from"), node.Parameter("to")],
+            ),
+          ),
+          operator: node.LessThan,
+          rhs: node.Number(10.0),
+        ),
+        operator: node.And,
+        rhs: node.BinaryOperator(
+          lhs: node.BinaryOperator(
+            lhs: node.Identifier("geo"),
+            operator: node.NamespaceAccess,
+            rhs: node.FunctionCall(
+              node: node.Identifier("distance"),
+              arguments: [
+                node.Casting(type_: surreal_type.Point, expression: node.Parameter("a")),
+                node.Parameter("b"),
+              ],
+            ),
+          ),
+          operator: node.LessThan,
+          rhs: node.Parameter("max"),
+        ),
+      ),
+    ),
+    order: option.None,
+    limit: option.None,
+    group_all: False,
+  ),
+]
