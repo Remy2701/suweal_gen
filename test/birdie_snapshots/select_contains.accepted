@@ -1,0 +1,48 @@
+---
+version: 2.0.3
+title: SelectContains
+---
+import db/test/select_contains_post
+import gleam/option
+import suweal/node
+import suweal/surreal_ql
+
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+//                                Query result                                //
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+
+pub type QueryResult = select_contains_post.Post
+
+pub const to_json = select_contains_post.to_json
+
+pub const decoder = select_contains_post.decoder
+
+pub fn parameters(tag tag: String) -> List(#(String, surreal_ql.SurrealQL)) {
+  [#("tag", surreal_ql.String(tag))]
+}
+
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+//                                 Raw query                                  //
+// –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––– //
+
+pub const query_string = "SELECT * FROM post WHERE tags CONTAINS $tag;\n"
+
+pub const query_node = [
+  node.Select(
+    fields: [
+      node.SelectField(field: node.All, alias: option.None, value: False),
+    ],
+    only: False,
+    table: "post",
+    where: option.Some(
+      node.BinaryOperator(
+        lhs: node.Identifier("tags"),
+        operator: node.Contains,
+        rhs: node.Parameter("tag"),
+      ),
+    ),
+    order: option.None,
+    limit: option.None,
+    group_all: False,
+  ),
+]
