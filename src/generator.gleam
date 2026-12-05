@@ -1,6 +1,5 @@
 import common.{type ParameterProperty, ParameterProperty}
 import extractor
-import gleam/bool
 import gleam/dict
 import gleam/function
 import gleam/io
@@ -849,24 +848,27 @@ fn extract_comparison_parameter(
     extract_parameters(node, Error(Nil), table_info, tables, namespace)
     |> result.unwrap([])
   }
-  use #(#(name, cast), other) <- result.try(
-    case operand_parameter(rhs), operand_parameter(lhs) {
-      Ok(parameter), _ -> Ok(#(parameter, lhs))
-      _, Ok(parameter) -> Ok(#(parameter, rhs))
-      _, _ -> Ok(#(#("", option.None), node.None))
-    },
-  )
-  use <- bool.guard(name == "", Ok(list.append(nested(lhs), nested(rhs))))
-  use own <- result.map(extract_own_comparison_parameter(
-    name,
-    cast,
-    other,
-    operator,
-    table_info,
-    tables,
-    namespace,
-  ))
-  list.append(own, nested(other))
+  let own = fn(parameter: #(String, option.Option(SurrealType)), other) {
+    extract_own_comparison_parameter(
+      parameter.0,
+      parameter.1,
+      other,
+      operator,
+      table_info,
+      tables,
+      namespace,
+    )
+  }
+  // Parameters are listed in the order they appear in the query.
+  case operand_parameter(rhs), operand_parameter(lhs) {
+    Ok(parameter), _ ->
+      own(parameter, lhs)
+      |> result.map(fn(own) { list.flatten([nested(lhs), own]) })
+    _, Ok(parameter) ->
+      own(parameter, rhs)
+      |> result.map(fn(own) { list.flatten([own, nested(rhs)]) })
+    _, _ -> Ok(list.append(nested(lhs), nested(rhs)))
+  }
 }
 
 fn extract_own_comparison_parameter(
@@ -1010,6 +1012,36 @@ fn extract_parameters(
           |> Ok
         }
         _ -> Error(Nil)
+      }
+    // Nested query `SELECT ... FROM table WHERE ...`, its conditions refer to its own table
+    // rather than the one of the enclosing query.
+    node.Select(table:, where:, limit:, ..) ->
+      case dict.get(tables, table) {
+        Ok(sub_table_info) -> {
+          let sub_namespace = id_case.namespace_of(sub_table_info.path)
+          [
+            option.to_result(where, Nil)
+              |> result.map(pair.new(_, surreal_type.Bool)),
+            option.to_result(limit, Nil)
+              |> result.map(pair.new(_, surreal_type.Int)),
+          ]
+          |> list.filter_map(function.identity)
+          |> list.filter_map(fn(item) {
+            extract_parameters(
+              item.0,
+              Ok(item.1),
+              sub_table_info,
+              tables,
+              sub_namespace,
+            )
+          })
+          |> list.flatten()
+          |> Ok
+        }
+        Error(_) -> {
+          io.println("Warning: unknown table in nested query: " <> table)
+          Error(Nil)
+        }
       }
     // Cast parameter `<type>${name}`, the cast gives the type directly.
     node.Casting(type_:, expression: node.Parameter(name)) ->

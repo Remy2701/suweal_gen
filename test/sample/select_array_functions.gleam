@@ -10,7 +10,14 @@ pub const input_table = "DEFINE TABLE post TYPE NORMAL SCHEMAFULL PERMISSIONS NO
   <> "DEFINE FIELD views ON post TYPE int PERMISSIONS FULL;\n"
   <> "DEFINE FIELD tags ON post TYPE array<string> PERMISSIONS FULL;\n"
 
+pub const input_comment_table = "DEFINE TABLE comment TYPE NORMAL SCHEMAFULL PERMISSIONS NONE;\n"
+  <> "\n"
+  <> "DEFINE FIELD post ON comment TYPE record<post> PERMISSIONS FULL;\n"
+  <> "DEFINE FIELD score ON comment TYPE int PERMISSIONS FULL;\n"
+
 pub const path_table = "./src/db/test/select_array_functions_post"
+
+pub const path_comment_table = "./src/db/test/select_array_functions_comment"
 
 pub const path = "./src/db/test/select_array_functions"
 
@@ -26,6 +33,7 @@ fn generate(input: String, name: String) {
       ),
       [
         suweal_gen.File(path: path_table, content: input_table),
+        suweal_gen.File(path: path_comment_table, content: input_comment_table),
         suweal_gen.File(path: path <> "_" <> name, content: input),
       ],
     )
@@ -61,4 +69,20 @@ pub fn select_array_intersect_cast_test() {
     "intersect_cast",
   )
   |> birdie.snap("SelectArrayIntersectCast")
+}
+
+pub fn select_subquery_test() {
+  generate(
+    "SELECT * FROM post WHERE array::len((SELECT * FROM comment WHERE post = $id AND score > $min)) > $count;",
+    "subquery",
+  )
+  |> birdie.snap("SelectSubquery")
+}
+
+pub fn select_subquery_unwrapped_test() {
+  generate(
+    "SELECT * FROM post WHERE array::len(SELECT * FROM comment WHERE score > $min LIMIT $limit) > 0;",
+    "subquery_unwrapped",
+  )
+  |> birdie.snap("SelectSubqueryUnwrapped")
 }

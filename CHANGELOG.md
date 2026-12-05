@@ -12,6 +12,7 @@
 - Added parameter type inference for deeply nested operations
 - `$param != NONE` and parameters on the left of a comparison are now inferred
 - Added parameter type inference for `array::len` and `array::intersect` (arguments of `array::intersect` share the type of the other arguments).
+- Added parameter type inference inside nested `SELECT` queries (`WHERE` and `LIMIT`), resolved against the nested query's own table.
 
 ## Version 0.9.2
 Released on November 25th 2026
