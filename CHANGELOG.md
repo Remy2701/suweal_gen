@@ -14,6 +14,7 @@
 - Added parameter type inference for `array::len` and `array::intersect` (arguments of `array::intersect` share the type of the other arguments).
 - Added parameter type inference inside nested `SELECT` queries (`WHERE` and `LIMIT`), resolved against the nested query's own table.
 - Explicit casts of parameters now work inside function calls (e.g. `string::lowercase(<string>$query)`).
+- Added parameter type inference for `string::lowercase` (its argument is a string, and so is its result).
 
 ## Version 0.9.2
 Released on November 25th 2026

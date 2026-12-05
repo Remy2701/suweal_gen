@@ -94,3 +94,11 @@ pub fn select_cast_in_function_test() {
   )
   |> birdie.snap("SelectCastInFunction")
 }
+
+pub fn select_string_lowercase_test() {
+  generate(
+    "SELECT * FROM post WHERE string::lowercase(title) CONTAINS string::lowercase($query) && string::lowercase(title) = $exact && string::lowercase($other) = title;",
+    "string_lowercase",
+  )
+  |> birdie.snap("SelectStringLowercase")
+}

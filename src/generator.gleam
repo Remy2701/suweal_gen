@@ -788,24 +788,38 @@ fn field_parameter(
   }
 }
 
-/// Matches a call to a function of the `array` namespace, e.g. `array::len($tags)`.
-fn array_function(node: node.Node) -> Result(#(String, List(node.Node)), Nil) {
+/// Matches a call to a function of the given namespace, e.g. `array::len($tags)`.
+fn namespaced_function(
+  namespace: String,
+  node: node.Node,
+) -> Result(#(String, List(node.Node)), Nil) {
   case node {
     node.BinaryOperator(
-      lhs: node.Identifier("array"),
+      lhs: node.Identifier(lhs),
       operator: node.NamespaceAccess,
       rhs: node.FunctionCall(node: node.Identifier(name), arguments:),
-    ) -> Ok(#(name, arguments))
-    node.WrappedNode(inner) -> array_function(inner)
+    )
+      if lhs == namespace
+    -> Ok(#(name, arguments))
+    node.WrappedNode(inner) -> namespaced_function(namespace, inner)
     _ -> Error(Nil)
   }
 }
 
+fn array_function(node: node.Node) -> Result(#(String, List(node.Node)), Nil) {
+  namespaced_function("array", node)
+}
+
+fn string_function(node: node.Node) -> Result(#(String, List(node.Node)), Nil) {
+  namespaced_function("string", node)
+}
+
 /// The type returned by a function call, when it is known regardless of its arguments.
 fn function_result_type(node: node.Node) -> Result(SurrealType, Nil) {
-  case array_function(node) {
-    Ok(#("len", _)) -> Ok(surreal_type.Int)
-    _ -> Error(Nil)
+  case array_function(node), string_function(node) {
+    Ok(#("len", _)), _ -> Ok(surreal_type.Int)
+    _, Ok(#("lowercase", _)) -> Ok(surreal_type.String)
+    _, _ -> Error(Nil)
   }
 }
 
@@ -1036,9 +1050,18 @@ fn extract_parameters(
       |> Ok
     // `array::len($array)`, the argument is an array of unknown type.
     // `array::intersect(a, b)`, all the arguments share the same array type.
+    // `string::lowercase($string)`, the argument is a string.
     node.BinaryOperator(operator: node.NamespaceAccess, ..) ->
-      case array_function(node) {
-        Ok(#("len", [argument])) ->
+      case array_function(node), string_function(node) {
+        _, Ok(#("lowercase", [argument])) ->
+          extract_parameters(
+            argument,
+            Ok(surreal_type.String),
+            table_info,
+            tables,
+            namespace,
+          )
+        Ok(#("len", [argument])), _ ->
           extract_parameters(
             argument,
             Ok(surreal_type.Array(surreal_type.Object)),
@@ -1046,7 +1069,7 @@ fn extract_parameters(
             tables,
             namespace,
           )
-        Ok(#("intersect", arguments)) -> {
+        Ok(#("intersect", arguments)), _ -> {
           let type_ =
             list.find_map(arguments, array_type_of(_, table_info))
             |> result.or(expected_type)
@@ -1063,7 +1086,7 @@ fn extract_parameters(
           |> Ok
         }
         // Any other namespaced function, e.g. `string::lowercase(<string>$query)`.
-        _ ->
+        _, _ ->
           case namespaced_function_arguments(node) {
             Ok(arguments) ->
               extract_function_arguments(
