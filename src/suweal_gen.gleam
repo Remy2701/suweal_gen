@@ -25,7 +25,7 @@ import parser
 import shellout
 import simplifile
 
-const suweal_version = "0.9.2"
+const suweal_version = "0.11.0"
 
 type Command {
   GenCommand(config: common.Configuration)

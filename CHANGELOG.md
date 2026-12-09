@@ -1,5 +1,12 @@
 # Changelog
 
+## Version 0.11.0
+Released on December 9th, 2026
+
+## New features
+- Added support for `Duration` type in SurrealQL.
+- Added duration configuration for `DefineAccess` nodes.
+
 ## Version 0.10.0
 Released on December 5th, 2026
 
