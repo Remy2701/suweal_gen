@@ -132,6 +132,12 @@ fn generate_to_surql_for_type(
         module.identifier.create("surreal_ql"),
         module.identifier.create("Null"),
       ))
+    surreal_type.Duration ->
+      module.function_call.create(
+        module.identifier.create("surreal_ql")
+        |> module.binop.access(module.identifier.create("Duration")),
+      )
+      |> module.function_call.add(module.identifier.create(name))
   }
 }
 

@@ -3,6 +3,7 @@ import gleam/int
 import gleam/list
 import gleam/string
 import positioned.{type Position, type Positioned, Positioned}
+import suweal/duration
 
 pub type Token {
   // Keywords
@@ -27,12 +28,14 @@ pub type Token {
   Define
   Delete
   Desc
+  Duration
   Else
   Exists
   End
   Field
   Fields
   Flexible
+  For
   From
   Group
   If
@@ -64,11 +67,13 @@ pub type Token {
   Schemafull
   Schemaless
   Select
+  Session
   Set
   Signin
   Signup
   Table
   Then
+  Token
   Type
   Unique
   Update
@@ -127,6 +132,7 @@ pub type Token {
   Reference(String, String)
   String(String)
   Number(Float)
+  DurationValue(duration.Duration)
 }
 
 pub type LexerError {
@@ -220,12 +226,14 @@ fn do_end_identifier(
     _, "DEFINE" -> state |> add_token(Define)
     _, "DELETE" -> state |> add_token(Delete)
     _, "DESC" -> state |> add_token(Desc)
+    _, "DURATION" -> state |> add_token(Duration)
     _, "ELSE" -> state |> add_token(Else)
     _, "EXISTS" -> state |> add_token(Exists)
     _, "END" -> state |> add_token(End)
     _, "FIELD" -> state |> add_token(Field)
     _, "FIELDS" -> state |> add_token(Fields)
     _, "FLEXIBLE" -> state |> add_token(Flexible)
+    _, "FOR" -> state |> add_token(For)
     _, "GROUP" -> state |> add_token(Group)
     _, "FROM" -> state |> add_token(From)
     _, "FULL" -> state |> add_token(Full)
@@ -259,11 +267,13 @@ fn do_end_identifier(
     _, "SCHEMAFULL" -> state |> add_token(Schemafull)
     _, "SCHEMALESS" -> state |> add_token(Schemaless)
     _, "SELECT" -> state |> add_token(Select)
+    _, "SESSION" -> state |> add_token(Session)
     _, "SET" -> state |> add_token(Set)
     _, "SIGNIN" -> state |> add_token(Signin)
     _, "SIGNUP" -> state |> add_token(Signup)
     _, "TABLE" -> state |> add_token(Table)
     _, "THEN" -> state |> add_token(Then)
+    _, "TOKEN" -> state |> add_token(Token)
     _, "TYPE" -> state |> add_token(Type)
     _, "UNIQUE" -> state |> add_token(Unique)
     _, "UPDATE" -> state |> add_token(Update)
@@ -393,13 +403,80 @@ fn do_string(
   }
 }
 
+fn do_duration_value(
+  state: LexerState,
+  input: String,
+  buffer: String,
+) -> #(LexerState, LexerResult) {
+  case string.pop_grapheme(input) {
+    Error(_) -> {
+      // TODO: Change
+      case duration.parse(buffer) {
+        Error(_) -> #(state, Failure(UnexpectedFormat(buffer, state.position)))
+        Ok(number) -> #(
+          state,
+          EOF(
+            list.append(state.tokens, [
+              Positioned(
+                DurationValue(number),
+                state.last_position,
+                state.position,
+              ),
+            ]),
+          ),
+        )
+      }
+    }
+    Ok(#(grapheme, remaining)) -> {
+      case grapheme {
+        "0"
+        | "1"
+        | "2"
+        | "3"
+        | "4"
+        | "5"
+        | "6"
+        | "7"
+        | "8"
+        | "9"
+        | "."
+        | "n"
+        | "u"
+        | "µ"
+        | "m"
+        | "s"
+        | "h"
+        | "d"
+        | "w"
+        | "y" ->
+          do_duration_value(
+            advance(state, grapheme),
+            remaining,
+            buffer <> grapheme,
+          )
+        _ ->
+          case duration.parse(buffer) {
+            Error(_) -> #(
+              state,
+              Failure(UnexpectedFormat(buffer, state.position)),
+            )
+            Ok(duration) -> #(
+              state |> add_token(DurationValue(duration)),
+              Next(input),
+            )
+          }
+      }
+    }
+  }
+}
+
 fn do_number(
   state: LexerState,
   input: String,
   buffer: String,
 ) -> #(LexerState, LexerResult) {
   case string.pop_grapheme(input) {
-    Error(_) ->
+    Error(_) -> {
       case float.parse(buffer) {
         Error(_) ->
           case int.parse(buffer) {
@@ -429,10 +506,19 @@ fn do_number(
           ),
         )
       }
-    Ok(#(grapheme, remaining)) ->
+    }
+    Ok(#(grapheme, remaining)) -> {
       case grapheme {
         "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "." ->
           do_number(advance(state, grapheme), remaining, buffer <> grapheme)
+
+        "n" | "u" | "µ" | "m" | "s" | "h" | "d" | "w" | "y" ->
+          do_duration_value(
+            advance(state, grapheme),
+            remaining,
+            buffer <> grapheme,
+          )
+
         _ ->
           case float.parse(buffer) {
             Error(_) ->
@@ -449,6 +535,7 @@ fn do_number(
             Ok(number) -> #(state |> add_token(Number(number)), Next(input))
           }
       }
+    }
   }
 }
 

@@ -414,6 +414,25 @@ fn gleam_decoder_of_none() -> module.Module {
   |> module.add_import(["gleam", "dynamic", "decode"])
 }
 
+fn decoder_of_duration(config: common.Configuration) -> module.Module {
+  case config.offstage {
+    True -> offstage_serializer_of_duration()
+    False -> gleam_decoder_of_duration()
+  }
+}
+
+fn offstage_serializer_of_duration() -> module.Module {
+  offstage_serialize_module.duration()
+}
+
+fn gleam_decoder_of_duration() -> module.Module {
+  module.function_call.create(module.binop.access(
+    module.identifier.create("duration"),
+    module.identifier.create("decoder"),
+  ))
+  |> module.add_import(["suweal", "duration"])
+}
+
 fn decoder_of(
   config: common.Configuration,
   type_: SurrealType,
@@ -431,6 +450,7 @@ fn decoder_of(
     surreal_type.Option(inner) -> decoder_of_option(config, inner)
     surreal_type.Array(inner) -> decoder_of_array(config, inner)
     surreal_type.None -> decoder_of_none(config)
+    surreal_type.Duration -> decoder_of_duration(config)
   }
 }
 

@@ -104,6 +104,15 @@ fn generate_point_to_json(name: String) {
   |> module.add_import(["suweal", "point"])
 }
 
+fn generate_duration_to_json(name: String) {
+  module.function_call.create(module.binop.access(
+    module.identifier.create("duration"),
+    module.identifier.create("to_json"),
+  ))
+  |> module.function_call.add(module.identifier.create(name))
+  |> module.add_import(["suweal", "duration"])
+}
+
 fn generate_bool_to_json(name: String) {
   module.function_call.create(module.binop.access(
     module.identifier.create("json"),
@@ -175,6 +184,7 @@ fn generate_to_json_for_type(
     surreal_type.Array(inner) -> generate_array_to_json(name, inner)
     surreal_type.Object -> generate_object_to_json(name)
     surreal_type.None -> generate_none_to_json()
+    surreal_type.Duration -> generate_duration_to_json(name)
   }
 }
 

@@ -198,6 +198,7 @@ fn link_type(
         surreal_type.Array(_) -> field.type_
         surreal_type.Point -> field.type_
         surreal_type.Object -> field.type_
+        surreal_type.Duration -> field.type_
       },
       linked_enum: option.map(field.linked_enum, fn(enum) {
         case string.contains(enum, ".") {

@@ -1,5 +1,6 @@
 import lexer
 import positioned
+import suweal/duration
 
 //-----------------------------------------------------------------------------------------------//
 //                                            Keyword                                            //
@@ -1552,6 +1553,35 @@ pub fn lexer_token_number_error_test() {
   let file = "_test_file"
   let assert Error(lexer.UnexpectedFormat("12345.6.7", _)) =
     lexer.tokenize(file, "12345.6.7")
+}
+
+pub fn lexer_token_duration_test() {
+  let file = "_test_file"
+  let assert Ok(tokens) = lexer.tokenize(file, "2d8h")
+  assert tokens
+    == [
+      positioned.Positioned(
+        lexer.DurationValue(duration.Duration(
+          nanoseconds: 0,
+          microseconds: 0,
+          milliseconds: 0,
+          seconds: 0,
+          minutes: 0,
+          hours: 8,
+          days: 2,
+          weeks: 0,
+          years: 0,
+        )),
+        positioned.Position(file, 0, 1, 1),
+        positioned.Position(file, 4, 1, 5),
+      ),
+    ]
+}
+
+pub fn lexer_token_duration_error_test() {
+  let file = "_test_file"
+  let assert Error(lexer.UnexpectedFormat("24wu", _)) =
+    lexer.tokenize(file, "24wu")
 }
 
 //-----------------------------------------------------------------------------------------------//

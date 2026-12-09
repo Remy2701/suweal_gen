@@ -176,6 +176,14 @@ pub fn point() -> Module {
   |> module.add_aliased_import(["offstage_suweal", "point"], "os_point")
 }
 
+pub fn duration() -> Module {
+  module.function_call.create(module.binop.access(
+    module.identifier.create("os_duration"),
+    module.identifier.create("serializer"),
+  ))
+  |> module.add_aliased_import(["offstage_suweal", "duration"], "os_duration")
+}
+
 pub fn object() -> Module {
   module.function_call.create(module.binop.access(
     module.identifier.create("serialize"),

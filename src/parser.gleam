@@ -239,6 +239,8 @@ fn consume_value(
     [Positioned(lexer.Asterisk, ..), ..rest] -> next(node.All, rest)
     [Positioned(lexer.Number(value), ..), ..rest] ->
       next(node.Number(value), rest)
+    [Positioned(lexer.DurationValue(value), ..), ..rest] ->
+      next(node.Value(surreal_ql.Duration(value)), rest)
     [Positioned(lexer.Parameter(value), ..), ..rest] ->
       next(node.Parameter(value), rest)
     [Positioned(lexer.String(value), ..), ..rest] ->
@@ -970,6 +972,59 @@ fn do_define_index(
   )
 }
 
+fn consume_duration_for(input, next) {
+  case input {
+    [Positioned(lexer.For, ..), Positioned(lexer.Token, ..), ..rest] -> {
+      use duration, rest <- consume_expression(rest)
+
+      next(
+        node.DefineAccessDuration(
+          for_token: option.Some(duration),
+          for_session: option.None,
+        ),
+        rest,
+      )
+    }
+    [Positioned(lexer.For, ..), Positioned(lexer.Session, ..), ..rest] -> {
+      use duration, rest <- consume_expression(rest)
+
+      next(
+        node.DefineAccessDuration(
+          for_session: option.Some(duration),
+          for_token: option.None,
+        ),
+        rest,
+      )
+    }
+    rest ->
+      next(
+        node.DefineAccessDuration(
+          for_token: option.None,
+          for_session: option.None,
+        ),
+        rest,
+      )
+  }
+}
+
+fn combine_duration_until_none(input, next) {
+  use duration, input <- consume_duration_for(input)
+  case duration {
+    node.DefineAccessDuration(for_token: option.None, for_session: option.None) ->
+      next(duration, input)
+    _ -> {
+      use other, input <- combine_duration_until_none(input)
+      next(
+        node.DefineAccessDuration(
+          for_token: option.or(duration.for_token, other.for_token),
+          for_session: option.or(duration.for_session, other.for_session),
+        ),
+        input,
+      )
+    }
+  }
+}
+
 fn do_define_access(
   state: ParserState,
   input: List(Positioned(lexer.Token)),
@@ -1032,6 +1087,11 @@ fn do_define_access(
     #(state, Next(#(node.JWTConfiguration(algorithm:, key:), input)))
   })
 
+  use duration, input <- on_token(lexer.Duration, input, fn(input) {
+    use duration, input <- combine_duration_until_none(input)
+    #(state, Next(#(duration, input)))
+  })
+
   #(
     add_node(
       node.DefineAccess(
@@ -1039,6 +1099,11 @@ fn do_define_access(
         strategy:,
         target:,
         type_: node.DefineAccessRecord(signup:, signin:, jwt_config:),
+        duration: duration
+          |> option.unwrap(node.DefineAccessDuration(
+            for_token: option.None,
+            for_session: option.None,
+          )),
       ),
       state,
     ),

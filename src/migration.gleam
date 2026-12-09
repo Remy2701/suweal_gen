@@ -52,6 +52,7 @@ fn surreal_type_to_json(type_: surreal_type.SurrealType) -> json.Json {
     surreal_type.Point -> json.string("point")
     surreal_type.Object -> json.string("object")
     surreal_type.None -> json.string("none")
+    surreal_type.Duration -> json.string("duration")
   }
 }
 
@@ -67,6 +68,7 @@ pub fn surreal_type_decoder() -> decode.Decoder(surreal_type.SurrealType) {
         "point" -> decode.success(surreal_type.Point)
         "object" -> decode.success(surreal_type.Object)
         "none" -> decode.success(surreal_type.None)
+        "duration" -> decode.success(surreal_type.Duration)
         _ -> decode.failure(surreal_type.String, "Invalid type")
       }
     }),
